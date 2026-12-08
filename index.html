@@ -106,6 +106,11 @@ em { font-style: normal; color: var(--gold); }
 .ch.r0 .tagl { color: #a8a8a8; } .ch.r1 .tagl { color: #4fa8ff; } .ch.r2 .tagl { color: #ffb02e; } .ch.r3 .tagl { color: #ff4dd2; }
 .ch .ds em { color: #ff8a8a; font-style: normal; }
 
+.vol { display: flex; align-items: center; gap: 10px; margin-top: 22px; padding: 8px 16px; border: 1px solid var(--ln); background: rgba(0,0,0,.45); font: 900 13px var(--f-body); color: var(--bone); width: fit-content; max-width: 92vw; }
+.vol .vl { color: var(--gold); letter-spacing: .1em; } .vol .vm { background: none; border: 0; font-size: 20px; cursor: pointer; color: inherit; padding: 0 4px; } .vol .vn { min-width: 44px; text-align: right; color: #cfc8b4; }
+.vol input[type=range] { width: 160px; accent-color: #f2c230; cursor: pointer; }
+.mc .vol { margin: 18px 0 0; }
+
 </style>
 </head>
 <body>
@@ -114,7 +119,7 @@ em { font-style: normal; color: var(--gold); }
 <div id="lvOv" class="scr ov"><h2>LEVEL UP</h2><div class="sub" id="lvSub"></div><div class="choices" id="lvChoices"></div></div>
 <div id="chOv" class="scr ov"><h2>BOSS CLEAR</h2><div class="sub">상자에서 아이템을 얻었다</div><div id="chItem"></div><button class="big" id="chBtn">계속하기</button></div>
 <div id="overOv" class="scr ov" style="background:rgba(10,0,0,.88)"><h2 style="color:#ff5a5a">GAME OVER</h2><div class="stats" id="ovStats"></div><div class="sub" id="ovBest" style="color:#f2c230;font-size:16px"></div><div class="btnrow"><button class="big" id="ovRetry">다시 도전</button><button class="big alt" id="ovHome">메인으로</button></div></div>
-<div id="pauseOv" class="scr ov"><h2>PAUSE</h2><div class="btnrow"><button class="big" id="pResume">계속하기</button><button class="big alt" id="pHome">메인으로</button></div></div>
+<div id="pauseOv" class="scr ov"><h2>PAUSE</h2><div class="btnrow"><button class="big" id="pResume">계속하기</button><button class="big alt" id="pHome">메인으로</button></div><div class="vol" id="pVol"></div></div>
 <div id="kwTip"></div>
 
 
@@ -338,6 +343,87 @@ const ITEMS = [
   { id: "m_pact", r: 3, once: 1, g: "契", name: "피의 서약", desc: "공격력 +60%, 치명타 확률 +25%.<br>[단점] 최대 체력 -30%, 체력 재생·흡혈·회복 효과를 받을 수 없다", ap: p => { p.atkAdd += 0.6; p.crit += 0.25; p.maxHp = Math.round(p.maxHp * 0.7); p.hp = Math.min(p.hp, p.maxHp); p.noHeal = true; p.regen = 0; } },
 ];
 
+/* ---------- 효과음 (WebAudio 합성 · 외부 파일/노래 없음) ---------- */
+const AUD = (() => {
+  let ctx = null, master = null, noiseBuf = null, vol = 0.6, muted = false; const last = {};
+  try { const s = JSON.parse(localStorage.getItem("lbs_snd") || "{}"); if (typeof s.v === "number") vol = Math.min(1, Math.max(0, s.v)); muted = !!s.m; } catch (e) { }
+  const save = () => { try { localStorage.setItem("lbs_snd", JSON.stringify({ v: vol, m: muted })); } catch (e) { } };
+  const level = () => (muted ? 0 : vol * vol);
+  function init() {
+    if (ctx) { if (ctx.state === "suspended") ctx.resume(); return ctx; }
+    try {
+      ctx = new (window.AudioContext || window.webkitAudioContext)(); master = ctx.createGain(); master.gain.value = level();
+      const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 6; master.connect(comp); comp.connect(ctx.destination);
+      noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate); const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    } catch (e) { ctx = null; }
+    return ctx;
+  }
+  function tone(o) {
+    const t0 = ctx.currentTime + (o.delay || 0), osc = ctx.createOscillator(), g = ctx.createGain(), dur = o.dur || 0.1, v = o.vol === undefined ? 0.2 : o.vol;
+    osc.type = o.type || "sine"; osc.frequency.setValueAtTime(o.f, t0); if (o.f2) osc.frequency.exponentialRampToValueAtTime(Math.max(20, o.f2), t0 + dur);
+    g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(v, t0 + (o.atk || 0.005)); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    osc.connect(g); g.connect(master); osc.start(t0); osc.stop(t0 + dur + 0.05);
+  }
+  function noise(o) {
+    const t0 = ctx.currentTime + (o.delay || 0), src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(), dur = o.dur || 0.1, v = o.vol === undefined ? 0.2 : o.vol;
+    src.buffer = noiseBuf; src.loop = true; f.type = o.ft || "bandpass"; f.Q.value = o.q || 1; f.frequency.setValueAtTime(o.f || 1000, t0); if (o.f2) f.frequency.exponentialRampToValueAtTime(Math.max(30, o.f2), t0 + dur);
+    g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(v, t0 + (o.atk || 0.005)); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    src.connect(f); f.connect(g); g.connect(master); src.start(t0, Math.random() * 0.5); src.stop(t0 + dur + 0.05);
+  }
+  const rp = (x, r = 0.08) => x * (1 + (Math.random() * 2 - 1) * r);
+  let gemChain = 0, gemT = 0;
+  const S = {
+    slash: () => { noise({ f: rp(3200), f2: 800, dur: 0.15, vol: 0.2, q: 0.8 }); tone({ f: 900, f2: 300, dur: 0.1, type: "triangle", vol: 0.05 }); },
+    pierce: () => { tone({ f: rp(1500), f2: 520, dur: 0.1, type: "sawtooth", vol: 0.07 }); noise({ f: 5000, ft: "highpass", dur: 0.06, vol: 0.1 }); },
+    blunt: () => { tone({ f: 150, f2: 48, dur: 0.2, vol: 0.45 }); noise({ f: 500, ft: "lowpass", dur: 0.09, vol: 0.25 }); },
+    dash: () => { noise({ f: 500, f2: 2600, dur: 0.22, vol: 0.22, q: 1.2 }); },
+    hit: () => { tone({ f: rp(240), f2: 110, dur: 0.05, type: "square", vol: 0.06 }); },
+    crit: () => { tone({ f: rp(900), f2: 400, dur: 0.07, type: "square", vol: 0.09 }); noise({ f: 4000, ft: "highpass", dur: 0.05, vol: 0.08 }); },
+    kill: () => { tone({ f: rp(520), f2: 230, dur: 0.08, type: "triangle", vol: 0.09 }); },
+    gem: () => { const n = ctx.currentTime; gemChain = n - gemT < 0.45 ? Math.min(gemChain + 1, 10) : 0; gemT = n; tone({ f: 740 * Math.pow(1.06, gemChain), f2: 1100 * Math.pow(1.06, gemChain), dur: 0.07, vol: 0.07 }); },
+    heal: () => { [0, 1, 2].forEach(i => tone({ f: 520 * Math.pow(1.26, i), dur: 0.16, vol: 0.12, delay: i * 0.07, type: "triangle" })); },
+    hurt: () => { tone({ f: 210, f2: 70, dur: 0.22, type: "sawtooth", vol: 0.35 }); noise({ f: 700, ft: "lowpass", dur: 0.18, vol: 0.3 }); },
+    dodge: () => { noise({ f: 1500, f2: 4500, dur: 0.14, vol: 0.16, q: 1.5 }); tone({ f: 1200, f2: 1900, dur: 0.1, vol: 0.07 }); },
+    block: () => { tone({ f: 1100, f2: 700, dur: 0.18, type: "triangle", vol: 0.2 }); tone({ f: 1650, f2: 1050, dur: 0.14, type: "square", vol: 0.05 }); noise({ f: 3000, ft: "highpass", dur: 0.05, vol: 0.1 }); },
+    boom: () => { noise({ f: 1400, f2: 90, ft: "lowpass", dur: 0.35, vol: 0.42 }); tone({ f: 100, f2: 38, dur: 0.3, vol: 0.4 }); },
+    land: () => { noise({ f: 900, f2: 80, ft: "lowpass", dur: 0.28, vol: 0.4 }); tone({ f: 800, f2: 300, dur: 0.12, type: "triangle", vol: 0.12 }); tone({ f: 70, f2: 35, dur: 0.25, vol: 0.4 }); },
+    missile: () => { noise({ f: 700, f2: 2600, ft: "highpass", dur: 0.22, vol: 0.14 }); },
+    tornado: () => { noise({ f: 350, f2: 900, dur: 0.6, vol: 0.2, q: 2, atk: 0.2 }); },
+    zap: () => { for (let i = 0; i < 4; i++) tone({ f: rp(2200, 0.4), f2: 600, dur: 0.03, type: "square", vol: 0.05, delay: i * 0.025 }); },
+    laser: () => { tone({ f: 1900, f2: 900, dur: 0.05, vol: 0.05 }); },
+    tick: () => { noise({ f: 2500, ft: "highpass", dur: 0.025, vol: 0.06 }); },
+    flame: () => { noise({ f: 1200, f2: 600, dur: 0.18, vol: 0.1, q: 0.6 }); },
+    cast: () => { tone({ f: 520, f2: 880, dur: 0.12, type: "triangle", vol: 0.1 }); },
+    levelup: () => { [0, 4, 7, 12].forEach((s, i) => tone({ f: 523 * Math.pow(2, s / 12), dur: 0.22, vol: 0.14, delay: i * 0.08, type: "triangle" })); },
+    chestSpawn: () => { tone({ f: 1320, dur: 0.3, vol: 0.1 }); tone({ f: 1760, dur: 0.4, vol: 0.09, delay: 0.12 }); },
+    chest: (r) => { r = r || 0; noise({ f: 6000, ft: "highpass", dur: 0.3, vol: 0.1 }); for (let i = 0; i <= 2 + r; i++) tone({ f: 660 * Math.pow(1.19, i), dur: 0.25, vol: 0.13, delay: i * 0.07, type: r > 1 ? "square" : "triangle" }); if (r >= 3) tone({ f: 110, f2: 55, dur: 0.6, type: "sawtooth", vol: 0.2 }); },
+    bossSpawn: () => { tone({ f: 58, f2: 42, dur: 1.5, type: "sawtooth", vol: 0.35, atk: 0.3 }); tone({ f: 87, f2: 62, dur: 1.4, type: "square", vol: 0.1, atk: 0.3 }); noise({ f: 200, ft: "lowpass", dur: 1.4, vol: 0.3, atk: 0.4 }); tone({ f: 880, dur: 0.12, vol: 0.12, type: "square" }); tone({ f: 880, dur: 0.12, vol: 0.12, type: "square", delay: 0.22 }); },
+    bossDie: () => { noise({ f: 1500, f2: 60, ft: "lowpass", dur: 0.9, vol: 0.5 }); tone({ f: 160, f2: 30, dur: 0.9, type: "sawtooth", vol: 0.35 }); },
+    over: () => { [0, -3, -7, -12].forEach((s, i) => tone({ f: 330 * Math.pow(2, s / 12), f2: 330 * Math.pow(2, (s - 1) / 12), dur: 0.4, vol: 0.18, delay: i * 0.22, type: "sawtooth" })); },
+    click: () => { tone({ f: 1000, f2: 700, dur: 0.04, type: "square", vol: 0.06 }); },
+    pick: () => { tone({ f: 660, dur: 0.08, vol: 0.12, type: "triangle" }); tone({ f: 990, dur: 0.12, vol: 0.12, type: "triangle", delay: 0.06 }); },
+  };
+  const MIN = { hit: 0.04, crit: 0.06, kill: 0.05, gem: 0.05, boom: 0.09, slash: 0.07, pierce: 0.06, blunt: 0.09, laser: 0.1, tick: 0.07, flame: 0.2, zap: 0.15, hurt: 0.15, missile: 0.1, land: 0.12 };
+  return {
+    init, sfx(name, a) { if (muted || vol <= 0 || !S[name]) return; if (!init()) return; const n = ctx.currentTime; if (MIN[name] && n - (last[name] || -9) < MIN[name]) return; last[name] = n; try { S[name](a); } catch (e) { } },
+    get vol() { return vol; }, get muted() { return muted; },
+    setVol(v) { vol = Math.min(1, Math.max(0, v)); if (vol > 0 && muted) muted = false; if (master) master.gain.value = level(); save(); },
+    setMuted(m) { muted = m; if (master) master.gain.value = level(); save(); },
+  };
+})();
+const sfx = (n, a) => AUD.sfx(n, a);
+function mountVol(el) {
+  const draw = () => { el.innerHTML = '<span class="vl">효과음</span><button class="vm" title="음소거 (M)">' + (AUD.muted || AUD.vol <= 0 ? "🔇" : "🔊") + '</button><input type="range" min="0" max="100" value="' + Math.round(AUD.vol * 100) + '"><span class="vn">' + (AUD.muted ? "음소거" : Math.round(AUD.vol * 100)) + "</span>";
+    const r = el.querySelector("input"), n = el.querySelector(".vn");
+    r.addEventListener("input", () => { AUD.setVol(r.value / 100); n.textContent = r.value; el.querySelector(".vm").textContent = AUD.vol <= 0 ? "🔇" : "🔊"; });
+    r.addEventListener("change", () => { AUD.init(); sfx("pick"); });
+    el.querySelector(".vm").addEventListener("click", ev => { ev.stopPropagation(); AUD.init(); AUD.setMuted(!AUD.muted); draw(); if (!AUD.muted) sfx("pick"); }); };
+  draw();
+}
+addEventListener("pointerdown", () => AUD.init(), { once: false, passive: true });
+addEventListener("keydown", e => { if (e.key === "m" || e.key === "M") { AUD.init(); AUD.setMuted(!AUD.muted); document.querySelectorAll(".vol").forEach(mountVol); if (typeof G !== "undefined" && G && !G.over) banner(AUD.muted ? "효과음 꺼짐 (M)" : "효과음 켜짐 (M)", 1.2); } });
+document.addEventListener("click", e => { if (e.target.closest && e.target.closest("button, .cx-card, .ch") && !e.target.closest(".vol")) sfx("click"); });
+
 /* =====================  게임 본체  ===================== */
 const cv = $("cv"), ctx = cv.getContext("2d");
 let W = 0, H = 0, DPR = 1, G = null;
@@ -429,7 +515,7 @@ function dealHit(e, base, o) {
   if (p.c.key.includes("야수파") && e.col >= 5) d *= 1.15;
   let fin = false; if (p.cs.finish && !o.noFin && e.hp < e.maxHp * (0.3 + 0.02 * p.cs.finish.lv)) { d *= 2 + 0.3 * p.cs.finish.lv; fin = true; }
   const crit = Math.random() < critCh(p);
-  info.crit = crit; if (o.out && crit) o.out.crit = true;
+  info.crit = crit; if (o.out && crit) o.out.crit = true; sfx(crit ? "crit" : "hit");
   if (crit) { d *= 1.5 + (o.critx || 0) + (p.m.moon ? p.m.moon * (0.008 + 0.002 * p.pl.moon) : 0); if (o.cext) d *= 1 + o.cext; if (p.br.p > 0) { p.br.c--; if (p.br.c <= 0) { p.br.p = 0; p.br.c = 0; } } }
   if (e.bl.p > 0) { d += e.bl.p * 1.5; e.bl.c--; if (e.bl.c <= 0) e.bl.p = 0; }                 // 출혈: 피격 시 추가 피해
   d = Math.max(1, Math.round(d)); e.hp -= d; e.flash = 0.1;
@@ -444,13 +530,14 @@ function dealHit(e, base, o) {
   return d;
 }
 function boom(x, y, R, dmg, o) {
+  sfx("boom");
   G.fx.push({ k: "ring", x, y, R, t: 0, d: 0.35, col: (o && o.col) || "#ffb347" });
   for (const e of G.enemies) if (!e.dead && inCircle(e, x, y, R)) { dealHit(e, dmg, { nohook: true, knock: 60, from: { x, y }, hx: o && o.hx, col: o && o.col }); }
 }
 function killEnemy(e, silent) {
   if (e.dead) return; e.dead = true; const p = G.p;
   if (!silent) {
-    G.kills++; p.kills++;
+    G.kills++; p.kills++; sfx("kill");
     if (!e.boss) { G.gems.push({ x: e.x, y: e.y, v: e.xp, t: 0 }); if (Math.random() < 0.008) G.gems.push({ x: e.x + 8, y: e.y, v: 0, heal: 1, t: 0 }); }
     const hk = HK[p.c.key]; if (hk && hk.kill) hk.kill(p, e);
   }
@@ -605,7 +692,7 @@ function basicCast(p) {
   const b = p.basic, hk = HK[p.c.key], bb = hk && hk.basicBuff && hk.basicBuff(p), area = 1 + p.areaAdd, base = 15 * (1 + 0.25 * b.dmg);
   let t = p.c.btype, scale = 1;
   if (p.c.randBasic) { const n = ri(1, 9); t = RAND_T[(n - 1) % 3]; scale = 0.7 + 0.1 * n; num(p.x, p.y - 60, TYPES[t] + " " + n, TCOL[t], true); }
-  const col = TCOL[t], o0 = bb ? { mulx: bb.mulx, burn: bb.burn } : {}, a0 = p.aim;
+  sfx(["slash", "pierce", "blunt"][t]); const col = TCOL[t], o0 = bb ? { mulx: bb.mulx, burn: bb.burn } : {}, a0 = p.aim;
   if (t === 0) {
     const arc = (90 + 30 * b.area) * Math.PI / 180, R = 95 * (1 + 0.12 * b.area) * area * scale, x = p.x, y = p.y;
     G.fx.push({ k: "slash", x, y, a: a0, R, arc, t: 0, d: 0.28, col });
@@ -637,7 +724,8 @@ function skPer(sk, e, p) {
   }
   return per * pct;
 }
-function explodeAfter(A) {                          // 잔상 폭발: 범위의 1.5배 광역 피해 (약함 + 넉백)
+function explodeAfter(A) {
+  sfx("boom");                          // 잔상 폭발: 범위의 1.5배 광역 피해 (약함 + 넉백)
   const p = G.p; let targets, fx, from;
   if (A.kind === "rect") {
     const L = A.len * 1.5, Wd = A.w * 1.5, dx = Math.cos(A.a), dy = Math.sin(A.a), mx = A.x + dx * A.len / 2, my = A.y + dy * A.len / 2, sx = mx - dx * L / 2, sy = my - dy * L / 2;
@@ -667,7 +755,7 @@ function castSkill(p, si) {
   }
   if (sk.shape === "afterslash") { wb = Math.min(2, Math.floor((p.m.moon || 0) / 10)); if (wb) { dm *= 1 + 0.5 * wb; num(p.x, p.y - 76, "가중치 +" + wb, "#ffd24a", true); } }
   const fire = (i, re) => {
-    if (G.over) return false; const x = p.x, y = p.y, bf = hk && hk.coin ? hk.coin(p) : null, cn = sk.coins[i], out = { crit: false }; let targets = [], a = aim;
+    if (G.over) return false; sfx(dash ? "dash" : ["slash", "pierce", "blunt"][sk.t]); const x = p.x, y = p.y, bf = hk && hk.coin ? hk.coin(p) : null, cn = sk.coins[i], out = { crit: false }; let targets = [], a = aim;
     if (dash) { const w = 70 * area; G.fx.push({ k: "pierce", x: dash.x, y: dash.y, a: dash.a, len: dash.len, w, t: 0, d: 0.3, col }); G.fx.push({ k: "slash", x: dash.x + Math.cos(dash.a) * dash.len * 0.5, y: dash.y + Math.sin(dash.a) * dash.len * 0.5, a: dash.a + (i % 2 ? 0.5 : -0.5), R: 90 * area, arc: 2.2, t: 0, d: 0.25, col });
       targets = G.enemies.filter(e => !e.dead && inLine(e, dash.x, dash.y, dash.a, dash.len + 30, w)); }
     else if (sk.shape === "circle") { const R = 175 * area; G.fx.push({ k: "slash", x, y, a: 0, R, arc: Math.PI * 2, t: 0, d: 0.3, col }); G.fx.push({ k: "ring", x, y, R, t: 0, d: 0.3, col }); targets = G.enemies.filter(e => !e.dead && inCircle(e, x, y, R)); }
@@ -715,27 +803,27 @@ function spawnBoss() {
   const a = rnd(0, Math.PI * 2), hp = Math.round(2400 * (1 + 0.85 * i) * (1 + 0.05 * i * i));
   const e = { boss: true, name: c.short + " (보스)", img: c.img, type: "boss", x: p.x + Math.cos(a) * 420, y: p.y + Math.sin(a) * 420, hp, maxHp: hp, sp: 72 + 8 * i, r: 34, dmg: 16 + 3 * i, xp: 0, kx: 0, ky: 0, stun: 0, flash: 0, cd: 0,
     bu: { p: 0, t: 0, acc: 0 }, bl: { p: 0, c: 0, t: 0 }, vi: { p: 0, t: 0 }, si: { p: 0, t: 0 }, tch: { n: 0, t: 0 }, col: 0, bt: 2.5, ct: 5, tele: 0, dash: 0, da: 0, rot: 0 };
-  G.enemies.push(e); G.boss = e; G.bossActive = true; banner("⚠ " + e.name + " 출현 — 시간 정지", 3);
+  sfx("bossSpawn"); G.enemies.push(e); G.boss = e; G.bossActive = true; banner("⚠ " + e.name + " 출현 — 시간 정지", 3);
 }
 function bossDied() {
-  const b = G.boss; G.bossActive = false; G.boss = null; G.chestPend = true; G.bossN++; G.nextBoss += 300; G.shake = 0.5;
+  sfx("bossDie"); const b = G.boss; G.bossActive = false; G.boss = null; G.chestPend = true; G.bossN++; G.nextBoss += 300; G.shake = 0.5;
   for (const e of G.enemies) if (!e.dead && e !== b) killEnemy(e, true);          // 잡몹은 경험치 없이 사라져요
   G.bullets.length = 0; G.chests.push({ x: b.x, y: b.y, t: 0, boss: true, rar: Math.random() < Math.min(0.6, 0.2 + 0.05 * G.bossN) ? 3 : 2 });
   G.fx.push({ k: "ring", x: b.x, y: b.y, R: 300, t: 0, d: 0.7, col: "#f2c230" });
   banner("보스 처치! 상자를 획득하세요", 3);
 }
 function rollRar() { const m = G.clock / 60, w = [Math.max(18, 62 - 4 * m), 28 + m, 8 + 1.6 * m, 1.5 + 0.4 * m]; let r = Math.random() * w.reduce((a, b) => a + b, 0); for (let i = 0; i < 4; i++) { if ((r -= w[i]) < 0) return i; } return 0; }
-function spawnChest() { const p = G.p, a = rnd(0, 6.283), d = rnd(260, 420), c = { x: p.x + Math.cos(a) * d, y: p.y + Math.sin(a) * d, t: 0, boss: false, rar: rollRar() }; G.chests.push(c); banner("상자가 나타났다 — 화살표를 따라가라", 2.5); }
+function spawnChest() { const p = G.p, a = rnd(0, 6.283), d = rnd(260, 420), c = { x: p.x + Math.cos(a) * d, y: p.y + Math.sin(a) * d, t: 0, boss: false, rar: rollRar() }; sfx("chestSpawn"); G.chests.push(c); banner("상자가 나타났다 — 화살표를 따라가라", 2.5); }
 function banner(txt, sec) { G.banner = { txt, t: 0, d: sec || 2 }; }
 
 /* ---------- 업데이트 ---------- */
 function hurtPlayer(d, src) {
   const p = G.p; if (p.iframe > 0 || p.ghost > 0 || G.over) return;
-  const hk0 = HK[p.c.key]; if (hk0 && hk0.dodge && hk0.dodge(p)) { p.iframe = 0.4; return; }
-  if (p.sh.has && p.sh.ready) { p.sh.ready = false; p.sh.cd = 60 - 10 * p.sh.lv; p.iframe = 0.5; num(p.x, p.y - 40, "방어!", "#9fd8ff", true); G.fx.push({ k: "ring", x: p.x, y: p.y, R: 60, t: 0, d: 0.4, col: "#9fd8ff" }); return; }
+  const hk0 = HK[p.c.key]; if (hk0 && hk0.dodge && hk0.dodge(p)) { p.iframe = 0.4; sfx("dodge"); return; }
+  if (p.sh.has && p.sh.ready) { sfx("block"); p.sh.ready = false; p.sh.cd = 60 - 10 * p.sh.lv; p.iframe = 0.5; num(p.x, p.y - 40, "방어!", "#9fd8ff", true); G.fx.push({ k: "ring", x: p.x, y: p.y, R: 60, t: 0, d: 0.4, col: "#9fd8ff" }); return; }
   d = Math.max(1, Math.round(d * (1 - drAll(p))));
   if (p.bar > 0) { const ab = Math.min(p.bar, d); p.bar -= ab; d -= ab; num(p.x, p.y - 44, "보호막 -" + Math.round(ab), "#9fd8ff"); if (d <= 0) { p.iframe = 0.5; return; } }
-  if (!G.god) p.hp -= d; p.iframe = 0.5; G.shake = Math.max(G.shake, 0.12); num(p.x, p.y - 30, "-" + d, "#ff5a5a", true);
+  if (!G.god) p.hp -= d; sfx("hurt"); p.iframe = 0.5; G.shake = Math.max(G.shake, 0.12); num(p.x, p.y - 30, "-" + d, "#ff5a5a", true);
   if (p.my.calm && p.calm.s > 0) { const ex = Math.floor(p.calm.s / 2); if (ex > 0 && !G.god) p.hp -= ex; if (ex > 0) num(p.x, p.y - 56, "-" + ex + " (고요한 분노)", "#ff8a8a", true); p.calm.s = 0; p.calm.t = 0; }
   const hk = HK[p.c.key]; if (hk && hk.hurt) hk.hurt(p, d);
   if (p.hp <= 0) endGame();
@@ -765,9 +853,9 @@ function step(dt) {
   p.basic.cd -= dt * csp; if (p.basic.cd <= 0 && near) { basicCast(p); p.basic.cd = 0.8 / aspd(p) * cdMul(p, -1); }
   p.skills.forEach((S, i) => { if (!S.on) return; S.cd -= dt * csp; if (S.cd <= 0 && near) { castSkill(p, i); S.cd = effSk(p, i).cd * (1 - 0.1 * S.cdl) * cdMul(p, i); } });
   // 공용 스킬
-  for (const c of CS) { const st = p.cs[c.id]; if (!st) continue; if (c.tick) c.tick(p, st.lv, dt); if (c.kind === "active") { st.cd -= dt; if (st.cd <= 0 && c.can(p, st.lv)) { c.cast(p, st.lv); st.cd = c.cd(st.lv) * Math.max(0.4, 1 - p.cdr) * (p.cb[c.id + "Cd"] || 1); } } }
+  for (const c of CS) { const st = p.cs[c.id]; if (!st) continue; if (c.tick) c.tick(p, st.lv, dt); if (c.kind === "active") { st.cd -= dt; if (st.cd <= 0 && c.can(p, st.lv)) { sfx({ missile: "missile", tornado: "tornado", shockzone: "zap", turret: "cast" }[c.id] || "cast"); c.cast(p, st.lv); st.cd = c.cd(st.lv) * Math.max(0.4, 1 - p.cdr) * (p.cb[c.id + "Cd"] || 1); } } }
   if (p.cs.conv && !p.noHeal) p.hp = Math.min(p.maxHp, p.hp + p.maxHp * (0.005 + 0.003 * p.cs.conv.lv) * dt);
-  for (const z of G.zones) { z.t -= dt; z.tick -= dt; if (z.tick <= 0) { z.tick = z.k === "shock" ? 0.4 : 0.5; for (const e of G.enemies) if (!e.dead && inCircle(e, z.x, z.y, z.r)) { if (z.k === "shock") { rawHurt(e, z.dmg * (1 + p.atkAdd), "#8fe0ff"); if (!e.boss) e.stun = Math.max(e.stun, 0.15); } else { rawHurt(e, z.dmg * (1 + p.atkAdd), "#ff9a3a"); addSt(p, e, "bu", 1, 0); } } } } G.zones = G.zones.filter(z => z.t > 0);
+  for (const z of G.zones) { z.t -= dt; z.tick -= dt; if (z.tick <= 0) { z.tick = z.k === "shock" ? 0.4 : 0.5; if (z.k === "shock") sfx("zap"); for (const e of G.enemies) if (!e.dead && inCircle(e, z.x, z.y, z.r)) { if (z.k === "shock") { rawHurt(e, z.dmg * (1 + p.atkAdd), "#8fe0ff"); if (!e.boss) e.stun = Math.max(e.stun, 0.15); } else { rawHurt(e, z.dmg * (1 + p.atkAdd), "#ff9a3a"); addSt(p, e, "bu", 1, 0); } } } } G.zones = G.zones.filter(z => z.t > 0);
   for (const A of G.afters) { A.t -= dt; if (A.t <= 0) explodeAfter(A); } G.afters = G.afters.filter(A => A.t > 0);
   updateGadgets(dt);
   // 스폰
@@ -792,16 +880,16 @@ function updateGadgets(dt) {
   const p = G.p;
   // 포탑: 낙하 → 가동 → 만료 후 1.5초 뒤 자폭
   for (const T of G.turrets) {
-    if (T.drop > 0) { T.drop -= dt; if (T.drop <= 0) { T.drop = 0; boom(T.x, T.y, 80 + 5 * T.l, (18 + 6 * T.l) * (p.cb.turDrop || 1), { col: "#9fe0ff" }); G.shake = Math.max(G.shake, 0.12); } continue; }
+    if (T.drop > 0) { T.drop -= dt; if (T.drop <= 0) { T.drop = 0; sfx("land"); boom(T.x, T.y, 80 + 5 * T.l, (18 + 6 * T.l) * (p.cb.turDrop || 1), { col: "#9fe0ff" }); G.shake = Math.max(G.shake, 0.12); } continue; }
     if (T.dying > 0) { T.dying -= dt; if (T.dying <= 0) { T.gone = true; boom(T.x, T.y, 95 + 6 * T.l, (30 + 8 * T.l) * (p.cb.turBoom || 1), { col: "#ff7a4a" }); G.shake = Math.max(G.shake, 0.15); } continue; }
     T.t -= dt; if (T.t <= 0) { T.dying = 1.5; continue; }
     T.cd -= dt; const dT = p.cb.turDm || 1, mod = p.tmod || "crystal", e = nearest(T.x, T.y, mod === "flame" ? 170 : mod === "gatling" ? 400 : mod === "boom" ? 430 : 380);
     if (!e) continue; T.a = Math.atan2(e.y - T.y, e.x - T.x); if (T.cd > 0) continue;
     const dist = Math.hypot(e.x - T.x, e.y - T.y);
     if (mod === "boom") { T.cd = 1.1; G.fx.push({ k: "pierce", x: T.x, y: T.y, a: T.a, len: dist, w: 12, t: 0, d: 0.15, col: "#ffb347" }); boom(e.x, e.y, 55 + 4 * T.l, (16 + 6 * T.l) * dT, { col: "#ffb347" }); }
-    else if (mod === "flame") { T.cd = 0.22; T.fc++; G.fx.push({ k: "flame", x: T.x, y: T.y, a: T.a, R: 165, t: 0, d: 0.22 }); for (const o of G.enemies) if (!o.dead && inSector(o, T.x, T.y, T.a, 165, 0.8)) { dealHit(o, (4 + 1.6 * T.l) * dT, { nohook: true, col: "#ff9a3a" }); if (T.fc % 4 === 0) addSt(p, o, "bu", 1, 0); } }
-    else if (mod === "gatling") { T.cd = 0.09; G.fx.push({ k: "pierce", x: T.x, y: T.y, a: T.a, len: dist, w: 6, t: 0, d: 0.08, col: "#e8e8e8" }); dealHit(e, (2.6 + T.l) * dT, { nohook: true, col: "#e8e8e8" }); }
-    else { T.cd = 0.45; G.fx.push({ k: "pierce", x: T.x, y: T.y, a: T.a, len: dist, w: 8, t: 0, d: 0.12, col: "#9fe0ff" }); dealHit(e, (8 + 3 * T.l) * dT, { nohook: true, col: "#9fe0ff" }); }
+    else if (mod === "flame") { T.cd = 0.22; T.fc++; G.fx.push({ k: "flame", x: T.x, y: T.y, a: T.a, R: 165, t: 0, d: 0.22 }); for (const o of G.enemies) if (!o.dead && inSector(o, T.x, T.y, T.a, 165, 0.8)) { dealHit(o, (4 + 1.6 * T.l) * dT, { nohook: true, col: "#ff9a3a" }); if (T.fc % 4 === 0) addSt(p, o, "bu", 1, 0); } sfx("flame"); }
+    else if (mod === "gatling") { T.cd = 0.09; sfx("tick"); G.fx.push({ k: "pierce", x: T.x, y: T.y, a: T.a, len: dist, w: 6, t: 0, d: 0.08, col: "#e8e8e8" }); dealHit(e, (2.6 + T.l) * dT, { nohook: true, col: "#e8e8e8" }); }
+    else { T.cd = 0.45; sfx("laser"); G.fx.push({ k: "pierce", x: T.x, y: T.y, a: T.a, len: dist, w: 8, t: 0, d: 0.12, col: "#9fe0ff" }); dealHit(e, (8 + 3 * T.l) * dT, { nohook: true, col: "#9fe0ff" }); }
   }
   G.turrets = G.turrets.filter(T => !T.gone);
   // 회오리 바람
@@ -873,7 +961,7 @@ function updateGems(dt) {
   for (const g of G.gems) {
     const d = Math.hypot(p.x - g.x, p.y - g.y);
     if (g.fly || d < R) { g.fly = true; const sp = 260 + g.t * 500; g.t += dt; g.x += (p.x - g.x) / (d || 1) * sp * dt; g.y += (p.y - g.y) / (d || 1) * sp * dt; }
-    if (d < 14) { g.got = true; if (g.heal) { if (!p.noHeal) p.hot = { rate: 5, t: 6 }; num(p.x, p.y - 30, "재생의 구체", "#7bd66a", true); } else gainXp(g.v * p.xpMul); }
+    if (d < 14) { g.got = true; sfx(g.heal ? "heal" : "gem"); if (g.heal) { if (!p.noHeal) p.hot = { rate: 5, t: 6 }; num(p.x, p.y - 30, "재생의 구체", "#7bd66a", true); } else gainXp(g.v * p.xpMul); }
   }
   G.gems = G.gems.filter(g => !g.got);
   if (G.gems.length > 320) G.gems.splice(0, G.gems.length - 320);
@@ -883,7 +971,7 @@ function gainXp(v) {
   while (p.xp >= p.need) { p.xp -= p.need; p.level++; p.need = Math.round(4 + 3.2 * (p.level - 1) + 0.12 * (p.level - 1) ** 2); G.lvQ++; }
 }
 function endGame() {
-  if (G.over) return; G.over = true;
+  if (G.over) return; G.over = true; sfx("over");
   const p = G.p, t = Math.floor(G.clock);
   let best = {}; try { best = JSON.parse(localStorage.getItem("lbs_best") || "{}"); } catch (e) { }
   const isBest = t > (best.t || 0); if (isBest) { best = { t, kills: G.kills, ch: p.c.short, lv: p.level }; try { localStorage.setItem("lbs_best", JSON.stringify(best)); } catch (e) { } }
@@ -1107,14 +1195,14 @@ function levelOptions() {
 let curOpts = null;
 const modOpts = () => [["boom", "폭파형 포탑", "1.1초마다 포탄을 쏘아 목표 주변에 폭발 피해(작은 광역)를 준다", "💥"], ["flame", "화염 방사형 포탑", "짧은 사거리의 부채꼴 화염으로 지속 피해와 화상을 준다", "🔥"], ["gatling", "개틀링형 포탑", "아주 빠른 속도로 약한 탄환을 연사한다", "⚙"]].map(([id, n, ds, g]) => ({ tag: "포탑 개조", cls: "t-char", title: n, lv: "게임당 1회", ds, ico: glyph(g), ap: () => { G.p.tmod = id; } }));
 function openLevel(pre, hd) {
-  if (G.lvQ <= 0) return; G.lvQ--; G.pause = true; curOpts = pre || levelOptions();
+  if (G.lvQ <= 0) return; G.lvQ--; if (!hd && !pre) sfx("levelup"); G.pause = true; curOpts = pre || levelOptions();
   const h2 = $("lvOv").querySelector("h2"); h2.textContent = hd ? hd.head : "LEVEL UP"; h2.style.color = hd ? hd.col : "";
   $("lvSub").textContent = hd ? hd.sub : "Lv." + G.p.level + " 달성 — 하나를 선택하세요" + (G.lvQ > 0 ? "  (남은 레벨업 " + G.lvQ + ")" : "");
   $("lvChoices").innerHTML = curOpts.map((o, i) => '<button class="ch ' + o.cls + '" data-i="' + i + '"><div class="tagl">' + o.tag + "</div>" + o.ico + "<b>" + esc(o.title) + '</b><div class="lv">' + o.lv + '</div><div class="ds">' + kwHtml(o.ds).replace(/&lt;br&gt;/g, "<br>") + '</div><div class="key">[ ' + (i + 1) + " ]</div></button>").join("");
   $("lvOv").classList.add("on"); $("lvChoices").querySelector(".ch").focus();
 }
 function pickOpt(i) {
-  if (!curOpts || !curOpts[i]) return; curOpts[i].ap(); curOpts = null; $("lvOv").classList.remove("on"); G.pause = false;
+  if (!curOpts || !curOpts[i]) return; sfx("pick"); curOpts[i].ap(); curOpts = null; $("lvOv").classList.remove("on"); G.pause = false;
   if (G.modPick) { G.modPick = false; G.lvQ++; openLevel(modOpts()); return; }
   if (G.lvQ > 0) openLevel();
 }
@@ -1127,7 +1215,7 @@ function openChest(c) {
   const opts = list.map(it => ({ tag: RAR[it.r] + " 등급", cls: "t-item r" + it.r, title: it.name, lv: p.items[it.id] ? "보유 ×" + p.items[it.id] + " → ×" + (p.items[it.id] + 1) : "NEW", ds: it.desc, ico: glyph(it.g),
     ap: () => { it.ap(p); p.items[it.id] = (p.items[it.id] || 0) + 1; if (c.boss) { G.chestPend = false; banner("시간이 다시 흐른다", 2); } } }));
   if (!opts.length) { if (c.boss) G.chestPend = false; return; }
-  G.lvQ++; openLevel(opts, { head: "TREASURE", sub: RAR[c.rar] + " 등급 상자 — 아이템 하나를 선택하세요", col: RCOL[c.rar] });
+  sfx("chest", c.rar); G.lvQ++; openLevel(opts, { head: "TREASURE", sub: RAR[c.rar] + " 등급 상자 — 아이템 하나를 선택하세요", col: RCOL[c.rar] });
 }
 function showOver(best) {
   const p = G.p;
@@ -1137,6 +1225,7 @@ function showOver(best) {
 $("ovRetry").addEventListener("click", () => { $("overOv").classList.remove("on"); startGame(G.p.ci); });
 $("ovHome").addEventListener("click", () => { $("overOv").classList.remove("on"); G = null; openHome(); });
 $("pResume").addEventListener("click", () => togglePause(false));
+mountVol($("pVol"));
 $("pHome").addEventListener("click", () => { $("pauseOv").classList.remove("on"); G = null; openHome(); });
 function togglePause(v) { if (!G || G.over || G.pause) return; G.manual = v === undefined ? !G.manual : v; $("pauseOv").classList.toggle("on", G.manual); }
 
@@ -1148,7 +1237,8 @@ function renderTitle() {
   const m = [["play", "01", "게임 시작", "START"], ["codex", "02", "도감", "ARCHIVE"], ["kw", "03", "키워드·조작법", "GUIDE"]];
   $("hmBody").innerHTML = '<div class="mc"><div class="mc-eyebrow">FAN-MADE · SURVIVOR</div><div class="mc-title"><span class="t1">림버스 컴퍼니</span><span class="t2">서바이버 시뮬레이터</span></div><div class="mc-menu">' +
     m.map(x => '<button class="mc-btn" data-t="' + x[0] + '"><span class="no">' + x[1] + "</span>" + x[2] + "<i>" + x[3] + "</i></button>").join("") + "</div>" +
-    '<div class="mc-foot">' + (best.t ? "최고 기록 " + fmt(best.t) + " · 처치 " + best.kills + " · " + esc(best.ch) + "<br>" : "") + "비공식 팬 제작 · 원작 「림버스 컴퍼니」의 저작권과 상표는 Project Moon에 있어요</div></div>";
+    '<div class="mc-foot">' + (best.t ? "최고 기록 " + fmt(best.t) + " · 처치 " + best.kills + " · " + esc(best.ch) + "<br>" : "") + "비공식 팬 제작 · 원작 「림버스 컴퍼니」의 저작권과 상표는 Project Moon에 있어요</div><div class=\"vol\" id=\"hVol\"></div></div>";
+  mountVol($("hVol"));
   $("hmBody").querySelectorAll(".mc-btn").forEach(b => b.addEventListener("click", () => { const t = b.dataset.t; t === "kw" ? renderKeywords() : renderRoster(t); }));
 }
 const back = fn => { const b = document.createElement("button"); b.className = "hm-back"; b.textContent = fn ? "← 목록" : "← 메인으로"; b.addEventListener("click", fn || renderTitle); return b; };
@@ -1209,7 +1299,7 @@ function renderDetail(ci, mode) {
   const go = $("goBtn"); if (go) go.addEventListener("click", () => startGame(ci));
 }
 function renderKeywords() {
-  const rules = [["이동 / 조작", "이동: WASD 또는 방향키(터치: 화면을 누른 채 끌기). 조준: 마우스 방향(기본 공격이 그쪽으로 나간다). 일시정지: Esc. 레벨업 선택: 마우스 클릭 또는 1·2·3 키. 공격과 스킬은 모두 자동이다."],
+  const rules = [["이동 / 조작", "이동: WASD 또는 방향키(터치: 화면을 누른 채 끌기). 조준: 마우스 방향(기본 공격이 그쪽으로 나간다). 일시정지: Esc. 효과음 음소거: M(볼륨은 메인 화면·일시정지 창에서 조절). 레벨업 선택: 마우스 클릭 또는 1·2·3 키. 공격과 스킬은 모두 자동이다."],
     ["목표", "끝없이 몰려오는 적을 처치하고 경험치를 모아 성장하며 최대한 오래 살아남아라. 적에게 부딪히면 체력이 줄어든다."],
     ["보스와 상자", "5분마다 보스가 나타나며 그동안 시간이 멈춘다. 보스를 처치하면 잡몹이 사라지고(경험치 없음) 상자가 떨어진다. 상자를 획득해야 시간이 다시 흐른다. 보스 상자는 전설 또는 신화 등급이다. 그 밖에 3의 배수 분(3:00, 6:00, …)마다 주변에 상자가 생기며(화살표가 방향을 알려준다) 일반·희귀·전설·신화 등급 중 하나로 나온다. 상자에서는 3개의 아이템 중 하나를 고른다. 신화 아이템은 큰 이득과 함께 디버프가 붙어 있다."]];
   $("hmBody").innerHTML = '<div class="pg-ttl">키워드·조작법<i>GUIDE</i></div>' + rules.map(r => '<div class="kw-card"><b>' + r[0] + "</b><br>" + esc(r[1]) + "</div>").join("") +
